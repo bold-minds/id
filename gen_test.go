@@ -277,6 +277,27 @@ func Test_AnalyzeIDs(t *testing.T) {
 	assert.True(t, gen.IsIdValid(stats.LastID))
 }
 
+// AnalyzeIDs must not depend on the input order: before v1.0.2 it sorted
+// the IDs without their timestamps, so unordered input gave the wrong
+// FirstTime/LastTime/LastID and a negative TimeSpan.
+func Test_AnalyzeIDs_UnorderedInput(t *testing.T) {
+	gen := id.NewGenerator()
+	jan := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
+	feb := time.Date(2024, 2, 1, 12, 0, 0, 0, time.UTC)
+	mar := time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)
+	a, b, c := gen.GenerateWithTime(jan), gen.GenerateWithTime(feb), gen.GenerateWithTime(mar)
+
+	stats, err := id.AnalyzeIDs([]string{c, "not-a-ulid", a, b})
+
+	require.NoError(t, err)
+	assert.Equal(t, 3, stats.Count)
+	assert.Equal(t, a, stats.FirstID)
+	assert.Equal(t, c, stats.LastID)
+	assert.True(t, jan.Equal(stats.FirstTime), "FirstTime = %v", stats.FirstTime)
+	assert.True(t, mar.Equal(stats.LastTime), "LastTime = %v", stats.LastTime)
+	assert.Equal(t, mar.Sub(jan), stats.TimeSpan)
+}
+
 func Test_FilterByTimeRange(t *testing.T) {
 	gen := id.NewGenerator()
 	start := time.Date(2023, 1, 1, 12, 0, 0, 0, time.UTC)
