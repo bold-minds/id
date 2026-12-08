@@ -308,36 +308,38 @@ func AnalyzeIDs(ids []string) (Stats, error) {
 	// Create a temporary generator for parsing
 	g := NewGenerator()
 
-	// Parse all timestamps
-	timestamps := make([]time.Time, 0, len(ids))
-	validIDs := make([]string, 0, len(ids))
+	// Parse all timestamps, keeping each with its ID.
+	type entry struct {
+		id string
+		ts time.Time
+	}
+	valid := make([]entry, 0, len(ids))
 
 	for _, id := range ids {
 		if timestamp, err := g.ExtractTimestamp(id); err == nil {
-			timestamps = append(timestamps, timestamp)
-			validIDs = append(validIDs, id)
+			valid = append(valid, entry{id: id, ts: timestamp})
 		}
 	}
 
-	if len(validIDs) == 0 {
+	if len(valid) == 0 {
 		return Stats{}, errors.New("no valid ULIDs found")
 	}
 
-	// Sort by timestamp to find first and last
-	sort.Slice(validIDs, func(i, j int) bool {
-		return timestamps[i].Before(timestamps[j])
+	// Sort by timestamp to find first and last. The input order does not
+	// matter; IDs with equal timestamps keep their input order.
+	sort.SliceStable(valid, func(i, j int) bool {
+		return valid[i].ts.Before(valid[j].ts)
 	})
 
-	firstTime := timestamps[0]
-	lastTime := timestamps[len(timestamps)-1]
+	first, last := valid[0], valid[len(valid)-1]
 
 	return Stats{
-		Count:     len(validIDs),
-		TimeSpan:  lastTime.Sub(firstTime),
-		FirstID:   validIDs[0],
-		LastID:    validIDs[len(validIDs)-1],
-		FirstTime: firstTime,
-		LastTime:  lastTime,
+		Count:     len(valid),
+		TimeSpan:  last.ts.Sub(first.ts),
+		FirstID:   first.id,
+		LastID:    last.id,
+		FirstTime: first.ts,
+		LastTime:  last.ts,
 	}, nil
 }
 
