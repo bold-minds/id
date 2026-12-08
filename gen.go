@@ -1,3 +1,9 @@
+// Package id is a thin convenience layer over oklog/ulid v1.3.1 adding
+// batch generation, timestamp helpers, sorting and stats.
+//
+// IDs are ULID strings: 26 characters of Crockford Base32 that sort by
+// creation time. Every generator draws entropy under one package-level
+// mutex, so generation is safe for concurrent use.
 package id
 
 import (
@@ -20,13 +26,13 @@ var (
 	entropy = ulid.Monotonic(mathrand.New(mathrand.NewSource(time.Now().UnixNano())), 0) //nolint:gosec // G404: Intentional use of math/rand for performance; crypto/rand available via NewSecureGenerator()
 )
 
-// Core id generation
+// Generator generates IDs and checks them: the core id interface.
 type Generator interface {
 	Generate() string
 	IsIdValid(string) bool
 }
 
-// Id generation for batch operations
+// Batcher generates IDs at given times and in batches.
 type Batcher interface {
 	Generator
 	GenerateWithTime(t time.Time) string
@@ -34,34 +40,35 @@ type Batcher interface {
 	GenerateRange(start, end time.Time, count int) []string
 }
 
-// Validation and normalization
+// Validator validates and normalizes IDs.
 type Validator interface {
 	IsIdValid(string) bool
 	ValidateAndNormalize(id string) (string, error)
 }
 
-// Time-based operations
+// Timestamper reads the creation time embedded in an ID.
 type Timestamper interface {
 	ExtractTimestamp(id string) (time.Time, error)
 	Age(id string) (time.Duration, error)
 	IsExpired(id string, maxAge time.Duration) (bool, error)
 }
 
-// Comparison operations
+// Comparator orders IDs.
 type Comparator interface {
 	Compare(id1, id2 string) (int, error)
 	IsBefore(id1, id2 string) (bool, error)
 	IsAfter(id1, id2 string) (bool, error)
 }
 
-// Format conversions
+// Converter converts IDs to and from bytes, and to UUID-formatted text.
 type Converter interface {
 	ToBytes(id string) ([16]byte, error)
 	FromBytes(data [16]byte) string
 	ToUUID(id string) (string, error)
 }
 
-// Composite interface with everything
+// Provider is every method of the generator returned by NewGenerator,
+// NewGeneratorWithEntropy and NewSecureGenerator.
 type Provider interface {
 	Generator
 	Batcher
@@ -275,7 +282,9 @@ func (g *generator) FromBytes(data [16]byte) string {
 	return u.String()
 }
 
-// ToUUID converts ULID to UUID format (for compatibility)
+// ToUUID returns the ULID's 16 bytes as lowercase hex in the 8-4-4-4-12 UUID
+// layout. It is a formatting change only: no UUID version or variant bits
+// are set, and the package has no function that parses the UUID text back.
 func (g *generator) ToUUID(id string) (string, error) {
 	bytes, err := g.ToBytes(id)
 	if err != nil {
