@@ -1,242 +1,237 @@
-# Advanced ULID Library for Go
+# id
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/bold-minds/id.svg)](https://pkg.go.dev/github.com/bold-minds/id)
-[![Build](https://img.shields.io/github/actions/workflow/status/bold-minds/id/test.yaml?branch=main&label=tests)](https://github.com/bold-minds/id/actions/workflows/test.yaml)
-[![Go Version](https://img.shields.io/github/go-mod/go-version/bold-minds/id)](go.mod)
+[![tests](https://github.com/bold-minds/id/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/bold-minds/id/actions/workflows/test.yaml)
 [![Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/bold-admin/1f12b39915233c9ba15441c2aabcf15b/raw/coverage.json)](https://github.com/bold-minds/id/actions/workflows/test.yaml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/bold-minds/id.svg)](https://pkg.go.dev/github.com/bold-minds/id)
+[![License: MIT](https://img.shields.io/github/license/bold-minds/id)](LICENSE)
 
-A comprehensive, high-performance ULID (Universally Unique Lexicographically Sortable Identifier) library for Go that extends beyond basic generation with advanced features for production applications.
+A thin convenience layer over [oklog/ulid](https://github.com/oklog/ulid) v1.3.1 adding batch generation, timestamp helpers, sorting and stats.
 
-## 🚀 Why This Library?
+## Why
 
-While [oklog/ulid](https://github.com/oklog/ulid) provides excellent basic ULID functionality, this library offers a **comprehensive toolkit** for advanced ULID operations:
+A [ULID](https://github.com/ulid/spec) is a 26-character ID that sorts by
+creation time. oklog/ulid generates and parses them; `id` wraps it for the
+string-in, string-out jobs that come up around stored IDs:
 
-- 🔥 **High Performance**: Optimized batch generation, per-generator entropy sources
-- ⏰ **Time Operations**: Extract timestamps, calculate age, check expiration
-- 📊 **Comparison & Sorting**: Chronological ordering, before/after checks
-- 🔄 **Format Conversions**: UUID compatibility, binary operations
-- 📈 **Analytics**: Statistical analysis, time-based filtering
-- 🛡️ **Security Options**: Crypto-grade entropy sources
-- 🧪 **Production Ready**: Comprehensive test coverage, robust error handling
+- **Batch generation under a single lock**: `GenerateBatch(n)` takes the
+  entropy lock once for all n IDs.
+- **Timestamp helpers**: creation time, age, expiry.
+- **Ordering**: compare, before/after, sort oldest or newest first.
+- **Stats and filtering**: count, first/last and time span of a set of IDs;
+  keep the IDs created in a time range.
+- **Conversions**: to and from the 16-byte binary form, and UUID-formatted
+  output.
 
-## 📦 Installation
+## Install
 
 ```bash
 go get github.com/bold-minds/id
 ```
 
-## 🎯 Quick Start
+Requires Go 1.24 or later (see `go.mod`).
+
+## Quick start
 
 ```go
 package main
 
 import (
-    "fmt"
-    "time"
-    "github.com/bold-minds/id"
+	"fmt"
+	"time"
+
+	"github.com/bold-minds/id"
 )
 
 func main() {
-    // Create a generator
-    gen := id.NewGenerator()
-    
-    // Generate a ULID
-    ulid := gen.Generate()
-    fmt.Println("Generated:", ulid) // e.g., 01HQZX3T7K9W2B4N5F8G6P1M0S
-    
-    // Extract timestamp
-    timestamp, _ := gen.ExtractTimestamp(ulid)
-    fmt.Println("Created at:", timestamp)
-    
-    // Check age
-    age, _ := gen.Age(ulid)
-    fmt.Println("Age:", age)
+	gen := id.NewGenerator()
+
+	// A new ID: 26 characters, sortable by creation time.
+	fresh := gen.Generate()
+	fmt.Println(len(fresh), gen.IsIdValid(fresh))
+
+	// IDs with a given timestamp; the time round-trips at millisecond precision.
+	jan := gen.GenerateWithTime(time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC))
+	mar := gen.GenerateWithTime(time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC))
+	ts, _ := gen.ExtractTimestamp(jan)
+	fmt.Println(ts.UTC())
+
+	// Order and stats.
+	sorted := id.SortChronologically([]string{mar, jan})
+	fmt.Println(sorted[0] == jan)
+	stats, _ := id.AnalyzeIDs([]string{mar, jan})
+	fmt.Println(stats.Count, stats.TimeSpan)
+
+	// Normalizing and reformatting an existing ULID.
+	norm, _ := gen.ValidateAndNormalize("01arz3ndektsv4rrffq69g5fav")
+	uuid, _ := gen.ToUUID(norm)
+	fmt.Println(norm)
+	fmt.Println(uuid)
 }
 ```
 
-## 🔧 Core Features
+Output:
 
-### Basic Generation
+```text
+26 true
+2024-01-01 12:00:00 +0000 UTC
+true
+2 1440h0m0s
+01ARZ3NDEKTSV4RRFFQ69G5FAV
+01563e3a-b5d3-d676-4c61-efb99302bd5b
+```
+
+More runnable examples are in [examples/example_test.go](examples/example_test.go)
+and on [pkg.go.dev](https://pkg.go.dev/github.com/bold-minds/id#pkg-examples).
+
+## API
+
+### Constructors
 
 ```go
-gen := id.NewGenerator()
-
-// Generate with current time
-ulid := gen.Generate()
-
-// Generate with specific time
-ulid = gen.GenerateWithTime(time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC))
-
-// Batch generation (efficient for bulk operations)
-batch := gen.GenerateBatch(1000)
-
-// Generate within time range
-start := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
-end := time.Date(2023, 1, 2, 0, 0, 0, 0, time.UTC)
-rangeULIDs := gen.GenerateRange(start, end, 10)
+func NewGenerator() *generator                                  // math/rand entropy, monotonic within a millisecond
+func NewSecureGenerator() *generator                            // crypto/rand entropy
+func NewGeneratorWithEntropy(entropySource io.Reader) *generator // your entropy source
 ```
 
-### Security & Entropy
+The returned type is unexported; it implements `Provider`, so store it as
+`id.Provider` or as one of the smaller interfaces below.
+
+### Interfaces
+
+`Provider` is the full method set. It embeds the smaller interfaces, so a
+function can ask for only what it uses (a `Timestamper`, say):
 
 ```go
-// Use crypto/rand for high-security scenarios
-secureGen := id.NewSecureGenerator()
+type Provider interface {
+	Generator
+	Batcher
+	Validator
+	Timestamper
+	Comparator
+	Converter
+}
 
-// Custom entropy source
-customGen := id.NewGeneratorWithEntropy(myEntropyReader)
-```
-
-### Validation & Normalization
-
-```go
-// Basic validation
-valid := gen.IsIdValid("01ARZ3NDEKTSV4RRFFQ69G5FAV")
-
-// Validate and normalize case
-normalized, err := gen.ValidateAndNormalize("01arz3ndektsv4rrffq69g5fav")
-// Returns: "01ARZ3NDEKTSV4RRFFQ69G5FAV", nil
-```
-
-### Timestamp Operations
-
-```go
-// Extract creation timestamp
-timestamp, err := gen.ExtractTimestamp(ulid)
-
-// Calculate age
-age, err := gen.Age(ulid)
-
-// Check if expired
-expired, err := gen.IsExpired(ulid, 24*time.Hour)
-```
-
-### Comparison & Sorting
-
-```go
-// Compare two ULIDs (-1, 0, 1)
-cmp, err := gen.Compare(ulid1, ulid2)
-
-// Chronological checks
-before, err := gen.IsBefore(ulid1, ulid2)
-after, err := gen.IsAfter(ulid1, ulid2)
-
-// Sort collections
-sorted := id.SortChronologically([]string{ulid3, ulid1, ulid2})
-reverse := id.SortChronologicallyReverse(sorted)
-```
-
-### Format Conversions
-
-```go
-// Convert to binary
-bytes, err := gen.ToBytes(ulid)
-restored := gen.FromBytes(bytes)
-
-// UUID compatibility
-uuid, err := gen.ToUUID(ulid)
-// Returns: "01234567-89ab-cdef-0123-456789abcdef"
-```
-
-### Analytics & Filtering
-
-```go
-// Analyze a collection of ULIDs
-stats, err := id.AnalyzeIDs([]string{ulid1, ulid2, ulid3})
-fmt.Printf("Count: %d, TimeSpan: %v\n", stats.Count, stats.TimeSpan)
-
-// Filter by time range
-filtered := id.FilterByTimeRange(ulids, startTime, endTime)
-```
-
-## 🏎️ Performance
-
-This library includes several performance optimizations over basic ULID libraries:
-
-- **Per-generator entropy sources** eliminate global mutex contention
-- **Batch generation** reduces memory allocation overhead
-- **Optimized utility functions** for common operations
-- **Smart comparison operations** leverage ULID's natural ordering
-
-### Benchmarks
-
-```
-BenchmarkGenerate-8           	 5000000	       238 ns/op	      32 B/op	       1 allocs/op
-BenchmarkGenerateBatch-8      	  500000	      2847 ns/op	     896 B/op	       1 allocs/op
-BenchmarkExtractTimestamp-8   	10000000	       156 ns/op	       0 B/op	       0 allocs/op
-BenchmarkCompare-8            	20000000	        89 ns/op	       0 B/op	       0 allocs/op
-```
-
-## 🧪 Testing
-
-Comprehensive test suite with 100% coverage:
-
-```bash
-go test -v ./...
-go test -race ./...
-go test -bench=. ./...
-```
-
-## 📚 API Reference
-
-### Generator Interface
-
-```go
 type Generator interface {
-    // Basic Generation
-    Generate() string
-    GenerateWithTime(t time.Time) string
-    GenerateBatch(count int) []string
-    GenerateRange(start, end time.Time, count int) []string
+	Generate() string
+	IsIdValid(string) bool
+}
 
-    // Validation
-    IsIdValid(string) bool
-    ValidateAndNormalize(id string) (string, error)
+type Batcher interface {
+	Generator
+	GenerateWithTime(t time.Time) string
+	GenerateBatch(count int) []string
+	GenerateRange(start, end time.Time, count int) []string
+}
 
-    // Timestamp Operations
-    ExtractTimestamp(id string) (time.Time, error)
-    Age(id string) (time.Duration, error)
-    IsExpired(id string, maxAge time.Duration) (bool, error)
+type Validator interface {
+	IsIdValid(string) bool
+	ValidateAndNormalize(id string) (string, error)
+}
 
-    // Comparison Operations
-    Compare(id1, id2 string) (int, error)
-    IsBefore(id1, id2 string) (bool, error)
-    IsAfter(id1, id2 string) (bool, error)
+type Timestamper interface {
+	ExtractTimestamp(id string) (time.Time, error)
+	Age(id string) (time.Duration, error)
+	IsExpired(id string, maxAge time.Duration) (bool, error)
+}
 
-    // Format Conversions
-    ToBytes(id string) ([16]byte, error)
-    FromBytes(data [16]byte) string
-    ToUUID(id string) (string, error)
+type Comparator interface {
+	Compare(id1, id2 string) (int, error)
+	IsBefore(id1, id2 string) (bool, error)
+	IsAfter(id1, id2 string) (bool, error)
+}
+
+type Converter interface {
+	ToBytes(id string) ([16]byte, error)
+	FromBytes(data [16]byte) string
+	ToUUID(id string) (string, error)
 }
 ```
 
-### Utility Functions
+What the methods do:
+
+| Method | Behaviour |
+|--------|-----------|
+| `Generate`, `GenerateWithTime` | A new ULID for now, or for `t` (millisecond precision). |
+| `GenerateBatch(count)` | `count` IDs for the current time, generated under one lock. Returns an empty slice for `count <= 0`. |
+| `GenerateRange(start, end, count)` | `count` IDs with timestamps spread evenly from `start` (inclusive) towards `end`. Empty if `count <= 0` or `end` is before `start`. |
+| `IsIdValid` | Whether `ulid.Parse` accepts the string. Lowercase is accepted. |
+| `ValidateAndNormalize` | Uppercases the string, checks it with `ulid.Parse`, and returns the canonical form or an error. |
+| `ExtractTimestamp`, `Age`, `IsExpired` | The embedded creation time; `time.Since` it; whether that age is over `maxAge`. |
+| `Compare`, `IsBefore`, `IsAfter` | Byte-wise ULID order (time first, then the random part): -1, 0 or 1. Errors name which argument failed to parse. |
+| `ToBytes`, `FromBytes` | The 16-byte binary form and back. |
+| `ToUUID` | The 16 bytes as lowercase hex in the 8-4-4-4-12 UUID layout. No UUID version or variant bits are set, and nothing parses it back. |
+
+### Functions on slices of IDs
 
 ```go
-// Statistics
-func AnalyzeIDs(ids []string) (Stats, error)
+type Stats struct {
+	Count     int
+	TimeSpan  time.Duration
+	FirstID   string
+	LastID    string
+	FirstTime time.Time
+	LastTime  time.Time
+}
 
-// Filtering & Sorting
+func AnalyzeIDs(ids []string) (Stats, error)
 func FilterByTimeRange(ids []string, start, end time.Time) []string
 func SortChronologically(ids []string) []string
 func SortChronologicallyReverse(ids []string) []string
 ```
 
-## 🤝 Contributing
+`AnalyzeIDs` skips IDs that do not parse and returns an error only if none
+do (an empty slice gives zero `Stats` and no error). `FilterByTimeRange`
+keeps IDs whose timestamp is within `[start, end]`, both ends included.
+`SortChronologically` returns a sorted copy (a slice of length 0 or 1 is
+returned as is); `SortChronologicallyReverse` returns it newest first.
 
-We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+## Performance
 
-## 📄 License
+Measured with `go test -bench . -benchmem -run '^$' -count 1` on an Intel
+Core Ultra 9 275HX, Go 1.26.0, linux/amd64:
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+| Benchmark | ns/op | B/op | allocs/op |
+|-----------|------:|-----:|----------:|
+| `Generate` | 85.6 | 48 | 2 |
+| `Generate` (secure generator) | 103.8 | 48 | 2 |
+| `GenerateBatch(100)` | 7,755 | 6,592 | 201 |
+| `IsIdValid` | 6.9 | 0 | 0 |
+| `ExtractTimestamp` | 11.6 | 0 | 0 |
+| `Age` | 38.9 | 0 | 0 |
+| `Compare` | 18.4 | 0 | 0 |
+| `ToBytes` | 10.5 | 0 | 0 |
+| `FromBytes` | 31.9 | 32 | 1 |
+| `ToUUID` | 226.1 | 184 | 7 |
+| `SortChronologically` (1,000 IDs) | 21,743 | 16,440 | 3 |
+| `AnalyzeIDs` (100 IDs) | 2,972 | 4,216 | 4 |
+| `FilterByTimeRange` (1,000 IDs) | 19,007 | 16,384 | 1 |
 
-## 🙏 Acknowledgments
+## Testing
 
-- [oklog/ulid](https://github.com/oklog/ulid) for the foundational ULID implementation
-- [ULID Specification](https://github.com/ulid/spec) for the standard
-- The Go community for excellent tooling and libraries
+Run the test suite:
 
-## 🔗 Related Projects
+```bash
+go test -race ./...
+```
 
-- [oklog/ulid](https://github.com/oklog/ulid) - Basic ULID implementation
-- [ULID Specification](https://github.com/ulid/spec) - Official specification
-- [RobThree/NUlid](https://github.com/RobThree/NUlid) - .NET implementation with optimizations# Test badge automation
+## Non-goals and limitations
+
+- **One lock for every generator.** All generators, including secure and
+  custom-entropy ones, read entropy under one package-level mutex. That
+  makes them safe for concurrent use, but generation does not scale
+  across goroutines.
+- **Monotonic ordering only for `NewGenerator`.** Its IDs share one
+  `ulid.Monotonic` source, so IDs from the same millisecond still sort in
+  generation order. IDs from `NewSecureGenerator` and
+  `NewGeneratorWithEntropy` within one millisecond sort randomly.
+- **Not UUIDs.** `ToUUID` reformats the bytes; the result is not an RFC
+  9562 UUID of any version.
+- **oklog/ulid v1.** The package uses `github.com/oklog/ulid` v1.3.1, not
+  the `/v2` module.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+The ULID format is defined by the [ULID specification](https://github.com/ulid/spec);
+generation and parsing come from [oklog/ulid](https://github.com/oklog/ulid).
